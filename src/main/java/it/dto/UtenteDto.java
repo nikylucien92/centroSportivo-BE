@@ -1,5 +1,6 @@
 package it.dto;
 
+import it.enumerated.RuoloEnum;
 import lombok.*;
 
 import java.time.LocalDateTime;
@@ -19,4 +20,5 @@ public class UtenteDto {
     private String telefono;
     private LocalDateTime dataRegistrazione;
     private List<PrenotazioneDto> listaPrenotazioni;
+	private RuoloEnum ruolo;
 }

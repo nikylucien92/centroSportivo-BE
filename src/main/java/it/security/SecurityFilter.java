@@ -54,16 +54,13 @@ public class SecurityFilter {
 						)
 				)
 
-
-				/*
-				 * AUTORIZZAZIONE
-				 */
 				.authorizeHttpRequests(auth -> auth
 
 								.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 								.requestMatchers("/disponibilita/stream").permitAll()
 								.requestMatchers("/auth/**").permitAll()
-								.requestMatchers("/admin/**").hasRole("ADMIN")
+								.requestMatchers("/admin/admins/**").hasRole("SUPERADMIN")
+								.requestMatchers("/admin/**").hasAnyRole("ADMIN","SUPERADMIN")
 
 								.anyRequest().authenticated()
 						/*
@@ -80,7 +77,6 @@ public class SecurityFilter {
 
 		return http.build();
 	}
-
 
 	/**
 	 * PASSWORD ENCODER

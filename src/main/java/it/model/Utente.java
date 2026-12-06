@@ -65,7 +65,7 @@ public class Utente implements UserDetails {
 	@Column(name = "data_registrazione")
 	private LocalDateTime dataRegistrazione;
 
-
+//EnumType.STRING è importante: salva il nome del ruolo e non la posizione
 	@Column(name = "ruolo", nullable = false)
 	@Enumerated(EnumType.STRING)
 	private RuoloEnum ruolo = RuoloEnum.USER;
@@ -80,19 +80,6 @@ public class Utente implements UserDetails {
 			new ArrayList<>();
 
 
-	/**
-	 * RUOLI SPRING SECURITY
-	 *
-	 * Se ruolo = USER
-	 * restituisce:
-	 *
-	 * ROLE_USER
-	 *
-	 * Se ruolo = ADMIN
-	 * restituisce:
-	 *
-	 * ROLE_ADMIN
-	 */
 	@Override
 	public Collection<? extends GrantedAuthority> getAuthorities() {
 
