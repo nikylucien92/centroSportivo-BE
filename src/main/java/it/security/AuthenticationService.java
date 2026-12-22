@@ -88,7 +88,7 @@ public class AuthenticationService {
 		}
 
 		utente.setRuolo(
-				RuoloEnum.USER
+				RuoloEnum.UTENTE
 		);
 
 
@@ -111,7 +111,8 @@ public class AuthenticationService {
 		 */
 		return new AuthenticationResponse(
 				jwtToken , utente.getNome() ,
-				utente.getId()
+				utente.getId(),
+				utente.getRuolo()
 		);
 	}
 
@@ -152,7 +153,7 @@ public class AuthenticationService {
 		 * Restituzione del JWT.
 		 */
 		return new AuthenticationResponse(
-				jwtToken , utente.getNome() ,utente.getId()
+				jwtToken , utente.getNome() ,utente.getId() ,utente.getRuolo()
 
 		);
 	}

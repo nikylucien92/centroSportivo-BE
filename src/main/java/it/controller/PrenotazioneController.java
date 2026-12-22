@@ -16,15 +16,13 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 @RestController
-
 @RequestMapping("/prenotazione")
 @CrossOrigin(origins = "http://localhost:4200")
-public class PrenotazioneController extends AbstractController<PrenotazioneDto> {
+public class PrenotazioneController  {
 
 	private final PrenotazioneService prenotazioneService;
 
 	protected PrenotazioneController(ServiceDto<PrenotazioneDto> service, PrenotazioneService prenotazioneService) {
-		super(service);
 		this.prenotazioneService = prenotazioneService;
 	}
 

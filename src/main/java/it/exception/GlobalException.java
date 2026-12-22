@@ -56,6 +56,7 @@ public class GlobalException {
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity<Map<String, Object>> handleGenericException(Exception ex) {
 
+		ex.printStackTrace();
 		String messaggio = ex.getMessage() != null ? ex.getMessage() : "Errore interno del server da DB";
 		HttpStatus status = messaggio.toLowerCase().contains("non trovato")
 				? HttpStatus.NOT_FOUND

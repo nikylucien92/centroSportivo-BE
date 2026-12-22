@@ -15,7 +15,6 @@ public class UtenteMapper extends AbstractConverter<Utente, UtenteDto> {
 		mapper.typeMap(Utente.class, UtenteDto.class)
 				.addMappings(m -> {
 					m.skip(UtenteDto::setListaPrenotazioni);
-					m.skip(UtenteDto::setPassword);
 				});
 	}
 

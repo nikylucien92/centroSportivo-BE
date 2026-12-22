@@ -213,7 +213,7 @@ public class DataInitializer implements CommandLineRunner {
 		utente.setTelefono(telefono);
 
 		utente.setRuolo(
-				RuoloEnum.USER
+				RuoloEnum.UTENTE
 		);
 
 		utente.setDataRegistrazione(

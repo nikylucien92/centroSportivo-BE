@@ -16,7 +16,6 @@ public class UtenteDto {
     private String nome;
     private String cognome;
     private String email;
-    private String password;
     private String telefono;
     private LocalDateTime dataRegistrazione;
     private List<PrenotazioneDto> listaPrenotazioni;
