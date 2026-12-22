@@ -1,9 +1,12 @@
+
 package it.security;
 
 import lombok.RequiredArgsConstructor;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -11,10 +14,13 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -23,107 +29,71 @@ import java.util.List;
 
 @Configuration
 @EnableWebSecurity
-@RequiredArgsConstructor
 @EnableMethodSecurity
+@RequiredArgsConstructor
 public class SecurityFilter {
 
 	private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
-
 	@Bean
 	public SecurityFilterChain securityFilterChain(
-			HttpSecurity http
-	) throws Exception {
+			HttpSecurity http) throws Exception {
 
 		http
-
-				/*
-				 * Disabilitiamo CSRF.
-				 *
-				 * Stiamo realizzando una REST API
-				 * autenticata tramite JWT.
-				 */
+				// CSRF non necessario con autenticazione JWT stateless
 				.csrf(AbstractHttpConfigurer::disable)
 
+				.cors(cors -> cors.configurationSource(
+						corsConfigurationSource()
+				))
 
-				/*
-				 * CORS
-				 */
-				.cors(cors -> cors
-						.configurationSource(
-								corsConfigurationSource()
-						)
-				)
-
-
-				/*
-				 * JWT = sessione STATELESS.
-				 *
-				 * Spring non deve creare una sessione
-				 * HTTP per mantenere l'utente autenticato.
-				 */
+				// Nessuna sessione HTTP
 				.sessionManagement(session ->
 						session.sessionCreationPolicy(
 								SessionCreationPolicy.STATELESS
 						)
 				)
 
-
-				/*
-				 * AUTORIZZAZIONE
-				 */
+				// Autorizzazioni
 				.authorizeHttpRequests(auth -> auth
 
-								.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+						.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
-								.requestMatchers("/auth/**").permitAll()
+						// Registrazione e login
+						.requestMatchers("/auth/**").permitAll()
 
-								.requestMatchers("/admin/**").hasRole("ADMIN")
+						// Stream disponibilità
+						.requestMatchers("/disponibilita/stream").permitAll()
 
-								.anyRequest().authenticated()
+						// Tutte le funzionalità amministrative
+						.requestMatchers("/admin/**").hasRole("ADMIN")
 
-						/*
-						 * TUTTI GLI ALTRI ENDPOINT
-						 * richiedono autenticazione.
-						 */
+						// Prenotazioni: accessibili a entrambi i ruoli.
+						.requestMatchers("/prenotazione/**")
+						.hasAnyRole("UTENTE", "ADMIN")
+
+						// Eventuali endpoint riservati all'utente
+						.requestMatchers("/utente/**").hasRole("UTENTE")
+
+						// Tutto il resto richiede autenticazione
+						.anyRequest().authenticated()
 				)
 
-
-				/*
-				 * JWT FILTER
-				 *
-				 * Il nostro filtro viene eseguito
-				 * prima del filtro standard di Spring
-				 * UsernamePasswordAuthenticationFilter.
-				 */
 				.addFilterBefore(
 						jwtAuthenticationFilter,
 						UsernamePasswordAuthenticationFilter.class
 				);
 
-
 		return http.build();
 	}
 
 
-	/**
-	 * PASSWORD ENCODER
-	 *
-	 * Le password vengono salvate nel database
-	 * tramite BCrypt.
-	 */
 	@Bean
 	public PasswordEncoder passwordEncoder() {
-
 		return new BCryptPasswordEncoder();
 	}
 
-
-	/**
-	 * AUTHENTICATION MANAGER
-	 *
-	 * Viene utilizzato durante il login.
-	 */
+	// AuthenticationManager utilizzato durante il login
 	@Bean
 	public AuthenticationManager authenticationManager(
 			AuthenticationConfiguration configuration
@@ -132,21 +102,15 @@ public class SecurityFilter {
 		return configuration.getAuthenticationManager();
 	}
 
-
-	/**
-	 * CONFIGURAZIONE CORS
-	 */
 	@Bean
 	public CorsConfigurationSource corsConfigurationSource() {
 
-		CorsConfiguration configuration =
-				new CorsConfiguration();
+		CorsConfiguration configuration = new CorsConfiguration();
 
 		configuration.setAllowedOrigins(
 				List.of(
 						"http://localhost:4200",
 						"http://127.0.0.1:4200"
-
 				)
 		);
 
@@ -155,6 +119,7 @@ public class SecurityFilter {
 						"GET",
 						"POST",
 						"PUT",
+						"PATCH",
 						"DELETE",
 						"OPTIONS"
 				)
@@ -165,7 +130,6 @@ public class SecurityFilter {
 		);
 
 		configuration.setAllowCredentials(true);
-
 
 		UrlBasedCorsConfigurationSource source =
 				new UrlBasedCorsConfigurationSource();

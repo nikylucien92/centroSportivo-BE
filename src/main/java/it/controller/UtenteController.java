@@ -1,82 +1,72 @@
+
 package it.controller;
 
-import it.dto.UtenteDto;
+import it.dto.ProfiloUtenteModificatoDto;
+import it.model.Utente;
+import it.security.CambioPasswordRequest;
+import it.security.ProfiloModificatoRequest;
 import it.service.UtenteService;
 
-import org.springframework.http.ResponseEntity;
+import jakarta.validation.Valid;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-
 @RestController
-//@RequiredArgsConstructor
-@RequestMapping("/utente")
-@CrossOrigin(origins = "http://localhost:4200")
-public class UtenteController extends AbstractController<UtenteDto> {
+@RequestMapping("/utente/profilo")
+@RequiredArgsConstructor
+@PreAuthorize("hasRole('UTENTE')")
+public class UtenteController {
+
 
 	private final UtenteService utenteService;
 
-	public UtenteController(UtenteService utenteService) {
 
-		super(utenteService);
+	// ==========================================
+	// 1. VISUALIZZA IL PROPRIO PROFILO
+	// ==========================================
 
-		this.utenteService = utenteService;
+	@GetMapping
+	public ProfiloUtenteModificatoDto getProfilo(
+			@AuthenticationPrincipal Utente utente) {
+
+		return utenteService.getProfilo(utente.getId());
 	}
 
 
-	@GetMapping("/email")
-	@PreAuthorize("isAuthenticated()")
-	public ResponseEntity<UtenteDto> getByEmail(
-			@RequestParam("email") String email
-	) throws Exception {
+	// ==========================================
+	// 2. MODIFICA NOME, COGNOME E TELEFONO
+	// ==========================================
 
-		return ResponseEntity.ok(
-				utenteService.findByEmail(email)
+	@PatchMapping
+	public ProfiloUtenteModificatoDto modificaProfilo(
+			@AuthenticationPrincipal Utente utente,
+			@Valid @RequestBody ProfiloModificatoRequest dto) {
+
+		return utenteService.modificaProfilo(
+				utente.getId(),
+				dto
 		);
 	}
 
 
-	@PutMapping("/{idUtente}/telefono")
-	@PreAuthorize("isAuthenticated()")
-	public ResponseEntity<UtenteDto> cambiaTelefono(
-			@PathVariable Integer idUtente,
-			@RequestParam("telefono") String telefono
-	) throws Exception {
+	// ==========================================
+	// 3. CAMBIA PASSWORD
+	// ==========================================
 
-		return ResponseEntity.ok(
-				utenteService.cambioCell(
-						idUtente,
-						telefono
-				)
-		);
-	}
+	@PutMapping("/password")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void cambiaPassword(
+			@AuthenticationPrincipal Utente utente,
+			@Valid @RequestBody CambioPasswordRequest dto) {
 
-
-	@PutMapping("/{idUtente}/email")
-	@PreAuthorize("isAuthenticated()")
-	public ResponseEntity<UtenteDto> cambiaEmail(
-			@PathVariable Integer idUtente,
-			@RequestParam("email") String email
-	) throws Exception {
-
-		return ResponseEntity.ok(
-				utenteService.cambioEmail(
-						idUtente,
-						email
-				)
-		);
-	}
-
-
-	@PutMapping("/{id}/promuovi")
-	@PreAuthorize("hasRole('ADMIN') or hasRole('ROOT')")
-	public ResponseEntity<UtenteDto> promuoviAdAdmin(
-			@PathVariable Integer id
-	) throws Exception {
-
-		return ResponseEntity.ok(
-				utenteService.upgradeToAdmin(id)
+		utenteService.cambiaPassword(
+				utente.getId(),
+				dto
 		);
 	}
 }
-

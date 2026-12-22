@@ -1,11 +1,13 @@
 package it.model;
 
+import it.enumerated.StatoPrenotazione;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Getter
@@ -27,10 +29,11 @@ public class Prenotazione {
     private Integer numeroGiocatori;
 
     @Column(name="costo_totale")
-    private Double costoTotale;
+    private BigDecimal costoTotale;
 
-    @Column(name="stato_prenotazione")
-    private String statoPrenotazione;
+	@Enumerated(EnumType.STRING)
+	@Column(name = "stato_prenotazione", nullable = false)
+    private StatoPrenotazione statoPrenotazione;
 
     @JoinColumn(name="disponibilita_id")
     @ManyToOne

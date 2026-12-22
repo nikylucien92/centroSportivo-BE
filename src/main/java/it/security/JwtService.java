@@ -68,9 +68,7 @@ public class JwtService {
 	}
 
 	/**
-	 * ESTRAE IL SUBJECT DAL TOKEN
-	 *
-	 * Nel nostro caso il subject è l'email.
+	 * ESTRAE IL SUBJECT DAL TOKEN(email)
 	 */
 	public String extractUsername(String token) {
 

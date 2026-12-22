@@ -1,207 +1,386 @@
+
 package it.service;
 
 import it.dto.PrenotazioneDto;
-import it.mapper.Converter;
+import it.enumerated.StatoDisponibilita;
+import it.enumerated.StatoPrenotazione;
+import it.event.DisponibilitaEvent;
+import it.exception.BusinessException;
 import it.mapper.PrenotazioneMapper;
+import it.mapper.Converter;
+import it.model.Campo;
 import it.model.DisponibilitaCampo;
 import it.model.Prenotazione;
 import it.model.Utente;
 import it.repository.DisponibilitaCampoRepository;
 import it.repository.PrenotazioneRepository;
 import it.repository.UtenteRepository;
+
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Objects;
 
 @Service
-public class PrenotazioneService extends AbstractService<Prenotazione, PrenotazioneDto>{
-    private final PrenotazioneMapper prenotazioneMapper;
-    private final PrenotazioneRepository prenotazioneRepository;
-    private final UtenteRepository utenteRepository;
-    private final DisponibilitaCampoRepository disponibilitaCampoRepository;
-    protected PrenotazioneService(JpaRepository<Prenotazione, Integer> repository, Converter<Prenotazione, PrenotazioneDto> converter, PrenotazioneMapper prenotazioneMapper, PrenotazioneRepository prenotazioneRepository, UtenteRepository utenteRepository,  DisponibilitaCampoRepository disponibilitaCampoRepository) {
-        super(repository, converter);
-        this.prenotazioneMapper = prenotazioneMapper;
-        this.prenotazioneRepository = prenotazioneRepository;
-        this.utenteRepository = utenteRepository;
-        this.disponibilitaCampoRepository = disponibilitaCampoRepository;
-    }
+public class PrenotazioneService
+		extends AbstractService<Prenotazione, PrenotazioneDto> {
 
-    public PrenotazioneDto effetuaPrenotazione(PrenotazioneDto prenotazioneDto,
-                                               Integer utenteId) throws Exception {
+	private final PrenotazioneRepository prenotazioneRepository;
+	private final DisponibilitaCampoRepository disponibilitaCampoRepository;
+	private final UtenteRepository utenteRepository;
+	private final PrenotazioneMapper prenotazioneMapper;
+	private final EmailService emailService;
+	private final ApplicationEventPublisher eventPublisher;
 
-        Utente utente = utenteRepository.findById(utenteId)
-                .orElseThrow(() -> new Exception("Utente non trovato"));
+	public PrenotazioneService(
+			JpaRepository<Prenotazione, Integer> repository,
+			Converter<Prenotazione, PrenotazioneDto> converter,
+			PrenotazioneMapper prenotazioneMapper,
+			PrenotazioneRepository prenotazioneRepository,
+			UtenteRepository utenteRepository,
+			DisponibilitaCampoRepository disponibilitaCampoRepository,
+			EmailService emailService,
+			ApplicationEventPublisher eventPublisher
+	) {
+		super(repository, converter);
+		this.prenotazioneMapper = prenotazioneMapper;
+		this.prenotazioneRepository = prenotazioneRepository;
+		this.utenteRepository = utenteRepository;
+		this.disponibilitaCampoRepository = disponibilitaCampoRepository;
+		this.emailService = emailService;
+		this.eventPublisher = eventPublisher;
+	}
 
-        Prenotazione prenotazione = prenotazioneMapper.toEntity(prenotazioneDto);
-        prenotazione.setUtenteCreato(utente);
+	// 1. CREA UNA PRENOTAZIONE
 
-        // Imposta la data se non è presente
-        if (prenotazione.getDataPrenotazione() == null) {
-            prenotazione.setDataPrenotazione(LocalDateTime.now());
-        }
+	@Transactional
+	public PrenotazioneDto effetuaPrenotazione(
+			PrenotazioneDto prenotazioneDto,
+			Integer utenteId
+	) {
 
-        // Recupera la DisponibilitaCampo se l'ID è presente
-        if (prenotazioneDto.getDisponibilitaCampo() != null && prenotazioneDto.getDisponibilitaCampo().getId() != null) {
-            DisponibilitaCampo disponibilita = disponibilitaCampoRepository.findById(prenotazioneDto.getDisponibilitaCampo().getId())
-                    .orElseThrow(() -> new Exception("Disponibilità non trovata"));
-            prenotazione.setDisponibilitaCampo(disponibilita);
-        }
+		Utente utente = utenteRepository.findById(utenteId)
+				.orElseThrow(
+						() -> new BusinessException("Utente non trovato")
+				);
 
-        Prenotazione saved = prenotazioneRepository.save(prenotazione);
+		if (prenotazioneDto.getDisponibilitaCampo() == null
+				|| prenotazioneDto.getDisponibilitaCampo().getId() == null) {
+			throw new BusinessException(
+					"Devi selezionare uno slot disponibile"
+			);
+		}
 
-        LocalDate data = saved.getDataPrenotazione().toLocalDate();
-        LocalTime ora = saved.getDataPrenotazione().toLocalTime();
+		Integer idDisponibilita =
+				prenotazioneDto.getDisponibilitaCampo().getId();
 
-        String emailTo = saved.getUtenteCreato().getEmail();
+		// Blocca lo slot per evitare prenotazioni concorrenti.
+		DisponibilitaCampo disponibilita =
+				disponibilitaCampoRepository
+						.findByIdForUpdate(idDisponibilita)
+						.orElseThrow(
+								() -> new BusinessException(
+										"Disponibilità non trovata"
+								)
+						);
 
-        String oggetto = "Confermata Prenotazione per "
-                + saved.getUtenteCreato().getCognome()
-                + " "
-                + saved.getUtenteCreato().getNome();
+		// Lo slot deve essere disponibile.
+		if (disponibilita.getStatoDisponibilita()
+				!= StatoDisponibilita.DISPONIBILE) {
+			throw new BusinessException(
+					"Lo slot selezionato non è più disponibile"
+			);
+		}
 
+		// Verifica che l'orario non sia passato.
+		if (disponibilita.getOraInizio() == null
+				|| !disponibilita.getOraInizio()
+				.isAfter(LocalDateTime.now())) {
+			throw new BusinessException(
+					"Non puoi prenotare uno slot passato"
+			);
+		}
 
-        return prenotazioneMapper.toDTO(saved);
-    }
+		Campo campo = disponibilita.getCampo();
 
-//    public PrenotazioneDto effetuaPrenotazione(PrenotazioneDto prenotazioneDto,
-//                                               Integer utenteId) throws Exception {
-//        Utente utente=utenteRepository.findById(utenteId)
-//                .orElseThrow(()->new Exception("Utente non trovato"));
-//        Prenotazione prenotazione=prenotazioneMapper.toEntity(prenotazioneDto);
-//        prenotazione.setUtenteCreato(utente);
-//
-//        Prenotazione saved=prenotazioneRepository.save(prenotazione);
-//
-//        LocalDate data = saved.getDataPrenotazione().toLocalDate();
-//        LocalTime ora = saved.getDataPrenotazione().toLocalTime();
-//        String emilTo=saved.getUtenteCreato().getEmail();
-//        String ogetto="Confermata Prenotazione per "+saved.getUtenteCreato().getCognome() + " "+saved.getUtenteCreato().getNome();
-//        String testo="Buongiotno "+saved.getUtenteCreato().getNome()+
-//                ", La tua prenotazione per il campo "+ saved.getDisponibilitaCampo()
-//                .getCampo().getNome()+
-//                ", Nella giornata di " + data + " alle ore " + ora +
-//                ", Con il prezzo di "+saved.getCostoTotale()+
-//                ", E stat confermata con succ";
-//        emailService.sendEmail(emilTo,ogetto,testo);
-//        return prenotazioneMapper.toDTO(saved);
-//    }
+		if (campo == null) {
+			throw new BusinessException(
+					"Nessun campo associato alla disponibilità"
+			);
+		}
 
-        /* public List<PrenotazioneDto> cancellaPrenotazione(Integer idUtente ,Integer idPrenotazione) throws Exception{
+		if (campo.getPrezzo() == null) {
+			throw new BusinessException(
+					"Il prezzo del campo non è configurato"
+			);
+		}
 
-        Utente utente=utenteRepository.findById(idUtente).orElseThrow(() -> new Exception("Utente non trovato"));
-        List<Prenotazione>lista= prenotazioneRepository.findByUtenteCreatoId(utente.getId());
-         boolean prenotazioneRimossa=lista.
-                    removeIf(p -> p.getId().equals(idPrenotazione));
-            if (!prenotazioneRimossa) {
-                throw new Exception("Prenotazione non trovata");
-            }
-            List<Prenotazione> listaSalvata=prenotazioneRepository.saveAll(lista);
-            utente.setListaPrenotazioni(listaSalvata);
-            Utente utenteSalvato=utenteRepository.save(utente);
-            return prenotazioneMapper.toDTOList(utenteSalvato.getListaPrenotazioni());
+		// Crea la prenotazione.
+		Prenotazione prenotazione =
+				prenotazioneMapper.toEntity(prenotazioneDto);
 
-        } */
-        public List<PrenotazioneDto> cancellaPrenotazione(Integer idUtente,
-                                                          Integer idPrenotazione) throws Exception {
+		prenotazione.setUtenteCreato(utente);
+		prenotazione.setDisponibilitaCampo(disponibilita);
+		prenotazione.setDataPrenotazione(LocalDateTime.now());
+		prenotazione.setStatoPrenotazione(
+				StatoPrenotazione.CONFERMATA
+		);
 
-            // Recupero l'utente
-            Utente utente = utenteRepository.findById(idUtente)
-                    .orElseThrow(() -> new Exception("Utente non trovato"));
+		// Il costo viene calcolato esclusivamente dal backend.
+		prenotazione.setCostoTotale(campo.getPrezzo());
 
-            // Recupero la prenotazione
-            Prenotazione prenotazione = prenotazioneRepository.findById(idPrenotazione)
-                    .orElseThrow(() -> new Exception("Prenotazione non trovata"));
+		// Aggiorna l'unico attributo che gestisce lo stato dello slot.
+		disponibilita.setStatoDisponibilita(
+				StatoDisponibilita.PRENOTATO
+		);
 
-            // Verifico che appartenga all'utente
-            if (!prenotazione.getUtenteCreato().getId().equals(idUtente)) {
-                throw new Exception("La prenotazione non appartiene a questo utente");
-            }
+		disponibilitaCampoRepository.save(disponibilita);
 
-            // Recupero la disponibilità associata
-            DisponibilitaCampo disponibilita = prenotazione.getDisponibilitaCampo();
+		Prenotazione prenotazioneSalvata =
+				prenotazioneRepository.save(prenotazione);
 
-            if (disponibilita != null) {
-                // Libero lo slot
-                disponibilita.setDisponibilita(true);
+		eventPublisher.publishEvent(
+				new DisponibilitaEvent(
+						campo.getId(),
+						disponibilita.getData().toLocalDate()
+				)
+		);
 
-                // Rompo la relazione bidirezionale
-               // disponibilita.setPrenotazioneCampo(null);
-                prenotazione.setDisponibilitaCampo(null);
+		// Invia l'email di conferma.
+		String nomeCampo = campo.getNome() != null
+				? campo.getNome()
+				: "il campo prenotato";
 
-                disponibilitaCampoRepository.save(disponibilita);
-            }
+		String corpoHtml = costruisciEmailConferma(
+				utente,
+				nomeCampo,
+				prenotazioneSalvata
+		);
 
-            // Elimino la prenotazione
-            prenotazioneRepository.delete(prenotazione);
+		emailService.sendEmail(
+				utente.getEmail(),
+				"Conferma prenotazione - Centro Sportivo",
+				corpoHtml
+		);
 
-            // Restituisco la lista aggiornata delle prenotazioni dell'utente
-            List<Prenotazione> listaAggiornata =
-                    prenotazioneRepository.findByUtenteCreatoId(idUtente);
+		return prenotazioneMapper.toDTO(prenotazioneSalvata);
+	}
 
-            return prenotazioneMapper.toDTOList(listaAggiornata);
-        }
+	// 2. ANNULLA UNA PRENOTAZIONE
 
-        public Double calcolaSpesaTotale(Integer utenteId){
-            return prenotazioneRepository.getTotaleSpesoDaUtente(utenteId);
-        }
+	@Transactional
+	public List<PrenotazioneDto> cancellaPrenotazione(
+			Integer idUtente,
+			Integer idPrenotazione
+	) {
 
+		Prenotazione prenotazione =
+				prenotazioneRepository.findById(idPrenotazione)
+						.orElseThrow(
+								() -> new BusinessException(
+										"Prenotazione non trovata"
+								)
+						);
 
+		if (prenotazione.getUtenteCreato() == null
+				|| !Objects.equals(
+				prenotazione.getUtenteCreato().getId(),
+				idUtente
+		)) {
+			throw new BusinessException(
+					"La prenotazione non appartiene all'utente selezionato"
+			);
+		}
 
-    public List<PrenotazioneDto> trovaPrenotazioniPerData(LocalDate data) {
-        // Se l'utente chiede il giorno 2026-07-16:
+		if (prenotazione.getStatoPrenotazione()
+				== StatoPrenotazione.ANNULLATA) {
+			throw new BusinessException(
+					"La prenotazione è già stata annullata"
+			);
+		}
 
-        // Inizio: 2026-07-16T00:00:00
-        LocalDateTime inizio = data.atStartOfDay();
+		if (prenotazione.getStatoPrenotazione()
+				== StatoPrenotazione.COMPLETATA) {
+			throw new BusinessException(
+					"Non puoi annullare una prenotazione completata"
+			);
+		}
 
-        // Fine: 2026-07-16T23:59:59.999999999 (copre l'intero giorno fino all'ultimo millesimo)
-        LocalDateTime fine = data.atTime(23, 59, 59, 999999999);
+		// Annulla la prenotazione.
+		prenotazione.setStatoPrenotazione(
+				StatoPrenotazione.ANNULLATA
+		);
 
-        List<Prenotazione> prenotazioni =
-                prenotazioneRepository.findByDataPrenotazioneBetween(inizio, fine);
+		prenotazioneRepository.save(prenotazione);
 
-        return prenotazioneMapper.toDTOList(prenotazioni);
-    }
+		// Recupera lo slot collegato.
+		DisponibilitaCampo disponibilita =
+				prenotazione.getDisponibilitaCampo();
 
-        public List<PrenotazioneDto>getListaPrenotazioni(Integer idUtente) throws Exception{
+		if (disponibilita != null && disponibilita.getId() != null) {
 
-             utenteRepository.findById(idUtente)
-                    .orElseThrow(() -> new Exception("Utente non trovato"));
+			// Blocca lo slot durante la transazione.
+			disponibilita = disponibilitaCampoRepository
+					.findByIdForUpdate(disponibilita.getId())
+					.orElseThrow(
+							() -> new BusinessException(
+									"Disponibilità associata non trovata"
+							)
+					);
 
-            List<Prenotazione> prenotazioni = prenotazioneRepository.findByUtenteCreatoId(idUtente);
+			// Libera lo slot solo se è prenotato e non è ancora iniziato.
+			if (disponibilita.getStatoDisponibilita()
+					== StatoDisponibilita.PRENOTATO
+					&& disponibilita.getOraInizio() != null
+					&& disponibilita.getOraInizio()
+					.isAfter(LocalDateTime.now())) {
 
+				disponibilita.setStatoDisponibilita(
+						StatoDisponibilita.DISPONIBILE
+				);
 
-            return prenotazioni.stream()
-                    .map(prenotazioneMapper::toDTO)
-                    .toList();
-        }
+				disponibilitaCampoRepository.save(disponibilita);
 
+				eventPublisher.publishEvent(
+						new DisponibilitaEvent(
+								disponibilita.getCampo().getId(),
+								disponibilita.getData().toLocalDate()
+						)
+				);
+			}
+		}
 
+		return prenotazioneRepository
+				.findByUtenteCreatoId(idUtente)
+				.stream()
+				.map(prenotazioneMapper::toDTO)
+				.toList();
+	}
 
-    public Page<PrenotazioneDto> getListaPrenotazioniConPaginazione(Integer idUtente) throws Exception {
-            Pageable pageable = PageRequest.of(
-                    0,
-                    5,
-                    Sort.by("dataPrenotazione").descending()
-            );
+	// 3. CALCOLA LA SPESA TOTALE DELL'UTENTE
 
-            List<Prenotazione> prenotazioniListe =prenotazioneRepository.findByUtenteCreatoId(idUtente);
-            Page<Prenotazione> prenotazioni =
-                    prenotazioneRepository.findPrenotazioniByUtente(idUtente, pageable);
-            /* Utente utente = utenteRepository.findById(idUtente)
-                    .orElseThrow(() -> new RuntimeException("Utente non trovato"));
-            utente.setListaPrenotazioni(prenotazioniListe);
-            Utente saved = utenteRepository.save(utente); */
-            return prenotazioneMapper.toDTOPage(prenotazioni);
-        }
+	public Double calcolaSpesaTotale(Integer idUtente) {
+
+		utenteRepository.findById(idUtente)
+				.orElseThrow(
+						() -> new RuntimeException("Utente non trovato")
+				);
+
+		Double totale =
+				prenotazioneRepository.getTotaleSpesoDaUtente(idUtente);
+
+		return totale != null ? totale : 0.0;
+	}
+
+	// 4. LISTA PRENOTAZIONI CON PAGINAZIONE
+
+	public Page<PrenotazioneDto> getListaPrenotazioniConPaginazione(
+			Integer idUtente,
+			int page,
+			int size
+	) {
+
+		if (page < 0 || size <= 0) {
+			throw new IllegalArgumentException(
+					"Pagina o dimensione non validi"
+			);
+		}
+
+		utenteRepository.findById(idUtente)
+				.orElseThrow(
+						() -> new RuntimeException("Utente non trovato")
+				);
+
+		Pageable pageable = PageRequest.of(page, size);
+
+		return prenotazioneMapper.toDTOPage(
+				prenotazioneRepository.findPrenotazioniByUtente(
+						idUtente,
+						pageable
+				)
+		);
+	}
+
+	// 5. TROVA PRENOTAZIONI PER DATA
+
+	public List<PrenotazioneDto> trovaPrenotazioniPerData(
+			LocalDate data
+	) {
+
+		LocalDateTime inizio = data.atStartOfDay();
+		LocalDateTime fine = data.atTime(LocalTime.MAX);
+
+		return prenotazioneRepository
+				.findByDataPrenotazioneBetween(inizio, fine)
+				.stream()
+				.map(prenotazioneMapper::toDTO)
+				.toList();
+	}
+
+	// 6. COSTRUISCE L'EMAIL DI CONFERMA
+
+	private String costruisciEmailConferma(
+			Utente utente,
+			String nomeCampo,
+			Prenotazione prenotazione
+	) {
+
+		DateTimeFormatter formatter =
+				DateTimeFormatter.ofPattern("dd/MM/yyyy 'alle' HH:mm");
+
+		DisponibilitaCampo disponibilita =
+				prenotazione.getDisponibilitaCampo();
+
+		String dataFormattata =
+				disponibilita != null
+						&& disponibilita.getOraInizio() != null
+						? disponibilita.getOraInizio().format(formatter)
+						: "Data e orario non disponibili";
+
+		return """
+                <html>
+                  <body style="font-family: Arial, sans-serif; color: #222;">
+                    <h2>Prenotazione confermata!</h2>
+                    <p>Ciao %s,</p>
+                    <p>La tua prenotazione è stata registrata con successo.
+                    Ecco il riepilogo:</p>
+                    <table style="border-collapse: collapse;">
+                      <tr>
+                        <td style="padding:4px 8px;"><b>Campo</b></td>
+                        <td style="padding:4px 8px;">%s</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:4px 8px;"><b>Data</b></td>
+                        <td style="padding:4px 8px;">%s</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:4px 8px;"><b>Numero giocatori</b></td>
+                        <td style="padding:4px 8px;">%s</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:4px 8px;"><b>Costo totale</b></td>
+                        <td style="padding:4px 8px;">%s €</td>
+                      </tr>
+                    </table>
+                    <p>Grazie per aver scelto Centro Sportivo!</p>
+                  </body>
+                </html>
+                """.formatted(
+				utente.getNome() != null ? utente.getNome() : "",
+				nomeCampo,
+				dataFormattata,
+				prenotazione.getNumeroGiocatori(),
+				prenotazione.getCostoTotale()
+		);
+	}
 }

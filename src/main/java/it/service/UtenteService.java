@@ -1,100 +1,136 @@
+
 package it.service;
 
-import it.dto.PrenotazioneDto;
-import it.dto.UtenteDto;
-import it.enumerated.RuoloEnum;
-import it.mapper.Converter;
-import it.mapper.PrenotazioneMapper;
-import it.mapper.UtenteMapper;
-import it.model.Prenotazione;
+import it.dto.AccountModificatoDto;
+import it.dto.ProfiloUtenteModificatoDto;
 import it.model.Utente;
-import it.repository.PrenotazioneRepository;
 import it.repository.UtenteRepository;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.expression.ExpressionException;
+import it.security.CambioPasswordRequest;
+import it.security.ProfiloModificatoRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-
-import java.util.List;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
-public class UtenteService extends AbstractService<Utente, UtenteDto> {
-    private final UtenteMapper utenteMapper;
-    private final PrenotazioneMapper prenotazioneMapper;
-    private final UtenteRepository utenteRepository;
-    private final PrenotazioneRepository prenotazioneRepository;
+@RequiredArgsConstructor
+public class UtenteService {
 
-    protected UtenteService(JpaRepository<Utente, Integer> repository, Converter<Utente, UtenteDto> converter, UtenteMapper utenteMapper, PrenotazioneMapper prenotazioneMapper, UtenteRepository utenteRepository, PrenotazioneRepository prenotazioneRepository) {
-        super(repository, converter);
-        this.utenteMapper = utenteMapper;
-        this.prenotazioneMapper = prenotazioneMapper;
-        this.utenteRepository = utenteRepository;
-        this.prenotazioneRepository = prenotazioneRepository;
-    }
+	private final UtenteRepository utenteRepository;
+	private final PasswordEncoder passwordEncoder;
 
-    public UtenteDto upgradeToAdmin(Integer id) throws Exception {
-       Utente utente= utenteRepository.findById(id)
-               .orElseThrow(()->new Exception("User not found"));
-       utente.setRuolo(RuoloEnum.ADMIN);
-        Utente saved = utenteRepository.save(utente);
-        return utenteMapper.toDTO(saved);
-    }
+	private ProfiloUtenteModificatoDto convertiProfilo(Utente utente) {
 
-    public UtenteDto findByEmail(String email) throws Exception {
-        Utente utente = utenteRepository.findByEmail(email)
-                .orElseThrow(() -> new Exception("User not found"));
-        List<Prenotazione> prenotazione = prenotazioneRepository.findByUtenteCreatoId(utente.getId());
-        List<PrenotazioneDto> prenotazionedto = prenotazioneMapper.toDTOList(prenotazione);
+		return new ProfiloUtenteModificatoDto(
+				utente.getId(),
+				utente.getNome(),
+				utente.getCognome(),
+				utente.getEmail(),
+				utente.getTelefono()
+		);
+	}
+	private String validaCampo(String valore, String nomeCampo) {
 
-        UtenteDto utentedto = utenteMapper.toDTO(utente);
-        utentedto.setListaPrenotazioni(prenotazionedto);
-        return utentedto;
-    }
+		String normalizzato = valore.trim();
 
+		if (normalizzato.isEmpty()) {
+			throw new ResponseStatusException(
+					HttpStatus.BAD_REQUEST,
+					nomeCampo + " non può essere vuoto"
+			);
+		}
 
-    public UtenteDto findByName(String nome) throws Exception {
-        Utente utente = utenteRepository.findByNome(nome).orElseThrow(() -> new ExpressionException("Name not found"));
-        UtenteDto utenteDto = utenteMapper.toDTO(utente);
-        return utenteDto;
-    }
+		return normalizzato;
+	}
 
+	@Transactional(readOnly = true)
+	public ProfiloUtenteModificatoDto getProfilo(Integer idUtente) {
 
-    public void cambiaPassword(String email, String password) throws Exception {
-        Utente utente = utenteRepository.findByEmail(email)
-                .orElseThrow(() -> new Exception("Utente non trovato"));
-        utente.setPassword(password);
-        utenteRepository.save(utente);
+		Utente utente = trovaUtente(idUtente);
 
-    }
+		return convertiProfilo(utente);
+	}
 
+	@Transactional
+	public ProfiloUtenteModificatoDto modificaProfilo(
+			Integer idUtente,
+			ProfiloModificatoRequest dto) {
 
-    public UtenteDto cambioCell(Integer idUtente, String nuovoTelefono) throws Exception {
+		Utente utente = trovaUtente(idUtente);
 
-        Utente utente = utenteRepository.findById(idUtente)
-                .orElseThrow(() -> new Exception("Utente non trovato"));
+		boolean modificato = false;
 
-        utente.setTelefono(nuovoTelefono);
+		if (dto.getNome() != null) {
+			utente.setNome(validaCampo(dto.getNome(), "Nome"));
+			modificato = true;
+		}
 
-        Utente utenteSalvato = utenteRepository.save(utente);
+		if (dto.getCognome() != null) {
+			utente.setCognome(validaCampo(dto.getCognome(), "Cognome"));
+			modificato = true;
+		}
 
-        return utenteMapper.toDTO(utenteSalvato);
-    }
+		if (dto.getTelefono() != null) {
+			utente.setTelefono(validaCampo(dto.getTelefono(), "Telefono"));
+			modificato = true;
+		}
 
-    public UtenteDto cambioEmail(Integer idUtente, String nuovaEmail) throws Exception {
+		if (!modificato) {
+			throw new ResponseStatusException(
+					HttpStatus.BAD_REQUEST,
+					"Non hai specificato nessun dato da modificare"
+			);
+		}
 
-        Utente utente = utenteRepository.findById(idUtente)
-                .orElseThrow(() -> new Exception("Utente non trovato"));
+		Utente salvato = utenteRepository.save(utente);
 
-        utente.setEmail(nuovaEmail);
+		return convertiProfilo(salvato);
+	}
+	@Transactional
+	public void cambiaPassword(
+			Integer idUtente,
+			CambioPasswordRequest dto) {
 
-        Utente utenteSalvato = utenteRepository.save(utente);
+		Utente utente = trovaUtente(idUtente);
 
-        return utenteMapper.toDTO(utenteSalvato);
-    }
+		// Controlla la password attuale
+		if (!passwordEncoder.matches(
+				dto.getPasswordAttuale(),
+				utente.getPassword())) {
+
+			throw new ResponseStatusException(
+					HttpStatus.BAD_REQUEST,
+					"La password attuale non è corretta"
+			);
+		}
+
+		// La nuova password deve essere diversa dalla precedente
+		if (passwordEncoder.matches(
+				dto.getNuovaPassword(),
+				utente.getPassword())) {
+
+			throw new ResponseStatusException(
+					HttpStatus.BAD_REQUEST,
+					"La nuova password deve essere diversa da quella attuale"
+			);
+		}
+
+		utente.setPassword(
+				passwordEncoder.encode(dto.getNuovaPassword())
+		);
+
+		utenteRepository.save(utente);
+	}
+
+	// Metodo privato di recupero utente
+	private Utente trovaUtente(Integer id) {
+
+		return utenteRepository.findById(id)
+				.orElseThrow(() -> new ResponseStatusException(
+						HttpStatus.NOT_FOUND,
+						"Utente non trovato"
+				));
+	}
 }
-
-
-
-
-
-
-
